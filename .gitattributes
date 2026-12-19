@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+# shell scripts run on Linux CI runners: always LF, whatever core.autocrlf says on Windows
+mvnw text eol=lf
+*.sh text eol=lf
+
+# Windows batch files need CRLF
+mvnw.cmd text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.jar binary

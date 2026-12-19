@@ -1,0 +1,17 @@
+target/
+*.class
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# local env, never commit
+.env
+
+.DS_Store
+__pycache__/
