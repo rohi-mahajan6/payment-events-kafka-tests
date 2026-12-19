@@ -1,0 +1,88 @@
+name: CI
+
+# Unit tests without Docker, then the integration tests: Testcontainers starts Kafka 3.9.2
+# and Postgres 17 on the runner's Docker. Runs on push to main, pull requests and manual
+# dispatch (the planted-defect branches are run by dispatch).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch or PR cancels the run in progress
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MVN: ./mvnw -B -ntp
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run unit tests
+        run: $MVN test
+
+      # always(): the summary shows on failed runs too; it fails the job if 0 tests ran
+      - name: Test summary
+        if: ${{ always() }}
+        run: python3 scripts/test-summary.py --title "Unit tests (surefire)" --suite "unit=target/surefire-reports/TEST-*.xml"
+
+      - name: Upload unit test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-reports
+          path: target/surefire-reports/
+          if-no-files-found: error
+          retention-days: 30
+
+  integration-tests:
+    name: Integration tests (Testcontainers Kafka + Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run integration tests
+        run: $MVN verify -DskipUnitTests
+
+      - name: Test summary
+        if: ${{ always() }}
+        run: >-
+          python3 scripts/test-summary.py --title "Integration tests (failsafe, Testcontainers)"
+          --suite "integration=target/failsafe-reports/TEST-*.xml"
+
+      # *-output.txt holds the full application and Kafka logs of each test class
+      - name: Upload integration test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-test-reports
+          path: target/failsafe-reports/
+          if-no-files-found: error
+          retention-days: 30
