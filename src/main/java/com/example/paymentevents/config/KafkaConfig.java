@@ -38,7 +38,8 @@ public class KafkaConfig {
     DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template, AppProperties app) {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(template,
                 (record, ex) -> new TopicPartition(app.topics().deadLetter(), record.partition()));
-        DefaultErrorHandler handler = new DefaultErrorHandler(recoverer,
+        // PLANTED DEFECT: no dead-letter recoverer; after the retries the record is only logged and skipped
+        DefaultErrorHandler handler = new DefaultErrorHandler(
                 new FixedBackOff(app.retry().backoffMs(), app.retry().attempts() - 1L));
         handler.setCommitRecovered(true);
         return handler;
