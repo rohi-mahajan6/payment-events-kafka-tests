@@ -22,6 +22,9 @@ spring:
       max-poll-records: 50
     listener:
       ack-mode: manual_immediate
+      # On stop, finish the current record only; fetched records not yet processed are not
+      # acknowledged, so they are delivered again after a restart
+      immediate-stop: true
 
 app:
   # Tests set a suffix so each test class gets its own topics and consumer group
