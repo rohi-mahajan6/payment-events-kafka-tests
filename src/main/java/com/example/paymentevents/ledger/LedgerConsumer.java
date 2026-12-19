@@ -37,8 +37,9 @@ public class LedgerConsumer {
 
     @KafkaListener(id = LISTENER_ID, topics = "${app.topics.initiated}", groupId = "${app.consumer-group}",
             concurrency = "${app.concurrency}")
-    public void onPaymentInitiated(ConsumerRecord<String, String> record, Acknowledgment ack) {
-        process(record, ack::acknowledge);
+    public void onPaymentInitiated(ConsumerRecord<String, String> record) {
+        // PLANTED DEFECT: the offset is no longer committed after the ledger write; the Kafka client auto-commits
+        process(record, () -> { });
     }
 
     /** The work for one record. commitOffset runs last, after the ledger commit and payment-settled. */

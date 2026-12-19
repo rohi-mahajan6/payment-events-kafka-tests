@@ -17,11 +17,13 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: earliest
-      # Offsets are committed by the listener after the ledger commit, never by the client
-      enable-auto-commit: false
+      # PLANTED DEFECT: the Kafka client commits offsets on its own, whether or not the
+      # ledger write for those records has happened yet
+      enable-auto-commit: true
       max-poll-records: 50
     listener:
-      ack-mode: manual_immediate
+      # PLANTED DEFECT: no manual acks; with auto-commit the container commits nothing itself
+      ack-mode: batch
       # On stop, finish the current record only; fetched records not yet processed are not
       # acknowledged, so they are delivered again after a restart
       immediate-stop: true
