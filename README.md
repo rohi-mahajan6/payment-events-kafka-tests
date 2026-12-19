@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dark.svg">
-  <img src="docs/readme/banner-light.svg" alt="payment-events-kafka-tests. An event-driven payment pipeline and integration tests against real Kafka and Postgres in Testcontainers." width="100%">
+  <img src="docs/readme/banner-light.svg" alt="payment-events-kafka-tests. A payment pipeline tested against real Kafka and Postgres in Testcontainers" width="100%">
 </picture>
 
 An event-driven payment pipeline (payment-initiated, ledger consumer on Postgres, payment-settled) and integration tests that run it against real Kafka and Postgres in Testcontainers. The tests send duplicate events, interleave accounts across partitions, feed in poison messages, stop the consumer in the middle of a batch, kill the consumer process with SIGKILL, and push 1,000 random events through to check that no money is lost or posted twice.
