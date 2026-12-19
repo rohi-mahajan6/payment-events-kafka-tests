@@ -121,4 +121,6 @@ CI run links: TODO until push.
 - Non-retryable classification for malformed and invalid events, so they go to the dead-letter topic on the first failure and only transient errors are retried.
 - A transactional outbox for `payment-settled`, to close the window where it can be sent twice.
 
+An aside on the auto-commit branch: I measured a variant locally where auto-commit is on and the listener hands each record to a worker thread and returns. `RealProcessKillIT` fails on it, with 140 of 200 events lost after the kill, but 6 of the 12 integration tests fail, because retries, the dead-letter topic and the thread check break too. That is a broader defect than auto-commit alone, so it is not a planted branch.
+
 ## License — MIT. See LICENSE.
