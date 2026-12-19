@@ -38,6 +38,11 @@ public class LedgerConsumer {
     @KafkaListener(id = LISTENER_ID, topics = "${app.topics.initiated}", groupId = "${app.consumer-group}",
             concurrency = "${app.concurrency}")
     public void onPaymentInitiated(ConsumerRecord<String, String> record, Acknowledgment ack) {
+        process(record, ack::acknowledge);
+    }
+
+    /** The work for one record. commitOffset runs last, after the ledger commit and payment-settled. */
+    void process(ConsumerRecord<String, String> record, Runnable commitOffset) {
         hooks.beforeProcess(record);
         PaymentInitiated event = codec.decodeInitiated(record.value());
         LedgerService.Posting posting = ledger.post(event);
@@ -46,6 +51,6 @@ public class LedgerConsumer {
             settled.publish(event, posting.balanceAfterMinor());
             ledger.markSettledSent(event.eventId());
         }
-        ack.acknowledge();
+        commitOffset.run();
     }
 }

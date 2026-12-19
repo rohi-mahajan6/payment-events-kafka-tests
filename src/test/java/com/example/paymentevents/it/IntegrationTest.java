@@ -1,5 +1,16 @@
 package com.example.paymentevents.it;
 
+import static org.awaitility.Awaitility.await;
+
+import com.example.paymentevents.ledger.LedgerConsumer;
+import java.time.Duration;
+import java.util.Collection;
+import org.apache.kafka.common.TopicPartition;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -31,5 +42,31 @@ public abstract class IntegrationTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @Autowired KafkaListenerEndpointRegistry listenerRegistry;
+    @Value("${app.concurrency}") int concurrency;
+    @Value("${app.partitions}") int partitions;
+
+    /**
+     * Waits until every consumer thread of the ledger listener owns partitions. While the
+     * threads join the group one by one, Kafka rebalances, and a record being retried can
+     * move to another thread whose retry count starts at 0 again. Tests about retries,
+     * deliveries and ordering need the group settled first.
+     */
+    @BeforeEach
+    void waitForSettledConsumerGroup() {
+        ConcurrentMessageListenerContainer<?, ?> container = (ConcurrentMessageListenerContainer<?, ?>)
+                listenerRegistry.getListenerContainer(LedgerConsumer.LISTENER_ID);
+        if (!container.isRunning()) {
+            container.start();
+        }
+        await().atMost(Duration.ofSeconds(60)).until(() -> {
+            var children = container.getContainers();
+            return children.size() == concurrency && children.stream().allMatch(c -> {
+                Collection<TopicPartition> assigned = c.getAssignedPartitions();
+                return assigned != null && !assigned.isEmpty();
+            }) && children.stream().mapToInt(c -> c.getAssignedPartitions().size()).sum() == partitions;
+        });
     }
 }
