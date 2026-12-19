@@ -2,7 +2,7 @@
 
 An event-driven payment pipeline (payment-initiated, ledger consumer on Postgres, payment-settled) and integration tests that run it against real Kafka and Postgres in Testcontainers. The tests send duplicate events, interleave accounts across partitions, feed in poison messages, stop the consumer in the middle of a batch, kill the consumer process with SIGKILL, and push 1,000 random events through to check that no money is lost or posted twice.
 
-[![CI](https://img.shields.io/badge/CI-TODO%20until%20push-lightgrey)](#ci)
+[![CI](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456345903)
 
 | Test | What it sends | Result in local runs |
 |---|---|---|
@@ -14,7 +14,7 @@ An event-driven payment pipeline (payment-initiated, ledger consumer on Postgres
 | Crash after the ledger commit | 20 events, an exception after event 10's DB commit | Event 10 delivered twice, posted once, payment-settled sent once |
 | Balance invariant | 1,000 random events over 25 accounts plus 47 redeliveries | 1,000 ledger entries; every balance equals its credits minus debits; 1,000 payment-settled |
 
-Local runs: Windows 11, Docker, Java 17. CI run links: TODO until push.
+Local runs: Windows 11, Docker, Java 17. In CI the same 37 tests pass on main ([CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456345903)), and the planted-defect branches below were run by manual dispatch.
 
 Run locally (Java 17 and Docker running):
 
@@ -54,9 +54,9 @@ Each branch is one commit off main that breaks one thing on purpose. Results are
 
 | Branch | Change | Tests that fail locally | CI run |
 |---|---|---|---|
-| `planted/no-idempotency-key` | The ledger still writes the idempotency key but no longer checks it | 6 of 37: both `IdempotencyIT` tests (2 ledger entries for one event), `ConsumerCrashIT` crash after the ledger commit (event 10 posted twice), `BalanceInvariantIT` (1,047 entries instead of 1,000), and 2 duplicate tests in `LedgerServiceTest` | TODO |
-| `planted/auto-commit-before-db` | Kafka auto-commit on, manual offset commits removed | None: all 37 pass, `RealProcessKillIT` included. Not caught, see below | TODO |
-| `planted/missing-dlq` | Error handler without the dead-letter recoverer: after 3 attempts the record is logged and skipped | 2 of 37: both `PoisonMessageIT` tests (0 records on the dead-letter topic; the poison record was still delivered 3 times and the next event posted) | TODO |
+| `planted/no-idempotency-key` | The ledger still writes the idempotency key but no longer checks it | 6 of 37: both `IdempotencyIT` tests (2 ledger entries for one event), `ConsumerCrashIT` crash after the ledger commit (event 10 posted twice), `BalanceInvariantIT` (1,047 entries instead of 1,000), and 2 duplicate tests in `LedgerServiceTest` | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456597149): failed, 2 of 25 unit and 4 of 12 integration tests |
+| `planted/auto-commit-before-db` | Kafka auto-commit on, manual offset commits removed | None: all 37 pass, `RealProcessKillIT` included. Not caught, see below | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456577540): passed, 25 unit and 12 integration; expected, since this defect is not caught |
+| `planted/missing-dlq` | Error handler without the dead-letter recoverer: after 3 attempts the record is logged and skipped | 2 of 37: both `PoisonMessageIT` tests (0 records on the dead-letter topic; the poison record was still delivered 3 times and the next event posted) | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456587713): failed, 2 of 12 integration tests |
 
 **`planted/auto-commit-before-db` is not caught, not even by a real process kill.** The first version of this change only set `enable-auto-commit: true`; Spring Kafka refused to start the listener ("Consumer cannot be configured for auto commit for ackMode MANUAL_IMMEDIATE"), so every integration test failed on startup, which proves nothing about the tests. The branch therefore also removes the manual offset commit. With that, all tests pass:
 
@@ -96,7 +96,14 @@ Every dependency version comes from the pinned Spring Boot parent `3.5.16`: Spri
 
 Each job writes its test counts to the job summary (also when tests fail) and fails if 0 tests ran; the JUnit reports and the full application logs are uploaded as artifacts.
 
-CI run links: TODO until push.
+CI runs:
+
+| Branch | Commit | Trigger | Result | Run |
+|---|---|---|---|---|
+| main | `0cb29b8` | push | Passed: 25 unit, 12 integration | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456345903) |
+| planted/no-idempotency-key | `4441eb6` | workflow_dispatch | Failed as intended: 2 of 25 unit, 4 of 12 integration | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456597149) |
+| planted/missing-dlq | `c929dc2` | workflow_dispatch | Failed as intended: 2 of 12 integration | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456587713) |
+| planted/auto-commit-before-db | `ff98b04` | workflow_dispatch | Passed: 25 unit, 12 integration. Expected: the defect is not caught (see Planted defects) | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456577540) |
 
 ## Test inventory
 
