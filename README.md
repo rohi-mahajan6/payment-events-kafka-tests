@@ -1,0 +1,118 @@
+# payment-events-kafka-tests
+
+An event-driven payment pipeline (payment-initiated, ledger consumer on Postgres, payment-settled) and integration tests that run it against real Kafka and Postgres in Testcontainers. The tests send duplicate events, interleave accounts across partitions, feed in poison messages, stop the consumer in the middle of a batch, and push 1,000 random events through to check that no money is lost or posted twice.
+
+[![CI](https://img.shields.io/badge/CI-TODO%20until%20push-lightgrey)](#ci)
+
+| Test | What it sends | Result in local runs |
+|---|---|---|
+| Idempotency | The same event twice, and two events each repeated between the other | 1 ledger entry and 1 payment-settled per event |
+| Ordering per account | 10 accounts x 40 events, interleaved, over 6 partitions and 3 consumer threads | Every account's entries committed in sequence 1..40 |
+| Retry then DLQ | Malformed JSON, and an event with a negative amount | Each delivered 3 times, then on `payment-initiated.DLT` with the exception in headers; the next event is posted |
+| Consumer stopped mid-batch | 200 events, consumer stopped after about 60 | Stopped with 60 to 62 of 200 posted and 138 to 140 records uncommitted; after restart all 200 posted exactly once |
+| Crash after the ledger commit | 20 events, an exception after event 10's DB commit | Event 10 delivered twice, posted once, payment-settled sent once |
+| Balance invariant | 1,000 random events over 25 accounts plus 47 redeliveries | 1,000 ledger entries; every balance equals its credits minus debits; 1,000 payment-settled |
+
+Local runs: Windows 11, Docker, Java 17. CI run links: TODO until push.
+
+Run locally (Java 17 and Docker running):
+
+```bash
+./mvnw verify
+```
+
+## Architecture
+
+```mermaid
+flowchart LR
+    C[Client<br/>POST /payments] --> P[Payment service<br/>PaymentProducer]
+    P -- "key = accountId" --> T1[[payment-initiated<br/>6 partitions]]
+    T1 --> L[Ledger consumer<br/>3 threads, manual offset commit]
+    L -- "1. one DB transaction" --> DB[(Postgres<br/>processed_events<br/>accounts<br/>ledger_entries)]
+    L -- "2. after commit" --> T2[[payment-settled]]
+    L -. "3. commit offset" .-> T1
+    L -- "fails 3 times" --> DLT[[payment-initiated.DLT]]
+```
+
+One Spring Boot app with two parts:
+
+- **Payment service** (`payment/`): `POST /payments` builds a `PaymentInitiated` event (event id, payment id, account, CREDIT or DEBIT, amount in minor units, currency, per-account sequence) and publishes it to `payment-initiated` with the account id as the key.
+- **Ledger consumer** (`ledger/`): for each record, in this order: parse and validate; one Postgres transaction that stores the idempotency key, moves the balance and writes the ledger entry; publish `payment-settled` and mark it sent; commit the Kafka offset. A failing record is retried, then sent to the dead-letter topic.
+
+## Design decisions
+
+1. **The idempotency key is stored in Postgres, in the same transaction as the money.** `processed_events.event_id` is the primary key. The insert and the balance change commit together, so a redelivered event either finds its key and posts nothing, or the first attempt never committed and it posts now. The row also has a `settled_sent` flag: if the consumer crashed after the ledger commit but before `payment-settled` went out, the redelivery sends it then (the crash test checks this). There is still a window between publishing `payment-settled` and setting the flag, so `payment-settled` is at least once and keyed by event id for consumers to deduplicate. `ledger_entries` has no unique constraint on `event_id`; the key table is the only guard, which is what the `planted/no-idempotency-key` branch removes. A production schema should add that constraint as a second guard.
+2. **The partition key is the account id.** All events of one account go to one partition, so one consumer thread handles them in order, while different accounts are processed in parallel. The ordering test checks both: every account's sequence is in order, and more than one partition and more than one consumer thread were used. The trade-off: ordering exists only per account; one busy account cannot be spread over threads; adding partitions later moves accounts to other partitions, which breaks ordering for events in flight at that moment.
+3. **Retry 3 times, 200 ms apart, then the dead-letter topic.** Spring Kafka's `DefaultErrorHandler` with a `DeadLetterPublishingRecoverer`. The record goes to `payment-initiated.DLT` on the same partition number, with its original key, value and exception headers, and its offset is committed so the partition moves on. Records are read as plain strings and parsed in the listener, so malformed JSON takes the same path and reaches the dead-letter topic byte for byte. Retrying malformed JSON cannot succeed; it costs about 400 ms per poison record and holds up that partition, which is the price of one simple path for every kind of failure. The retry count lives in the consumer's memory: in one local run a rebalance moved a record being retried to another consumer thread and it was delivered 5 times instead of 3. The tests now wait for the consumer group to settle before sending.
+4. **The offset is committed only after the database write.** `enable-auto-commit: false`, `ack-mode: manual_immediate`, and `immediate-stop: true` (on stop, finish the current record; records fetched but not processed are not committed, so they come again after a restart). The stop test shows this: 138 to 140 records were uncommitted when the consumer stopped, and none were lost.
+5. **Testcontainers for tests, docker-compose for manual runs.** The tests start their own pinned Kafka (`apache/kafka:3.9.2`) and Postgres (`postgres:17.12-alpine`) once per run, so every run starts empty and CI needs nothing but Docker. Each test class gets its own topics and consumer group (a topic suffix) and its own account ids. `docker-compose.yml` is only for running the app by hand; tests never depend on it.
+
+## Planted defects
+
+Each branch is one commit off main that breaks one thing on purpose. Results are from local runs of `./mvnw verify` on each branch.
+
+| Branch | Change | Tests that fail locally | CI run |
+|---|---|---|---|
+| `planted/no-idempotency-key` | The ledger still writes the idempotency key but no longer checks it | 6 of 36: both `IdempotencyIT` tests (2 ledger entries for one event), `ConsumerCrashIT` crash after the ledger commit (event 10 posted twice), `BalanceInvariantIT` (1,047 entries instead of 1,000), and 2 duplicate tests in `LedgerServiceTest` | TODO |
+| `planted/auto-commit-before-db` | Kafka auto-commit on, manual offset commits removed | None: all 36 pass. Not caught, see below | TODO |
+| `planted/missing-dlq` | Error handler without the dead-letter recoverer: after 3 attempts the record is logged and skipped | 2 of 36: both `PoisonMessageIT` tests (0 records on the dead-letter topic; the poison record was still delivered 3 times and the next event posted) | TODO |
+
+**`planted/auto-commit-before-db` is not caught.** The first version of this change only set `enable-auto-commit: true`; Spring Kafka refused to start the listener ("Consumer cannot be configured for auto commit for ackMode MANUAL_IMMEDIATE"), so every integration test failed on startup, which proves nothing about the tests. The branch therefore also removes the manual offset commit. With that, all 36 tests pass. In the stop test the consumer stopped with 61 of 200 events posted and all 200 records still uncommitted: Kafka's auto-commit runs inside the next poll (every 5 seconds by default), and on an immediate stop Spring Kafka does not commit records it fetched but did not process. After the restart all 200 were delivered again and the idempotency key skipped the 61 already posted. In this consumer, which processes one record at a time on the polling thread, auto-commit only commits positions of records the loop has already finished, so no test here can see money lost. It would matter with asynchronous processing, or with the idempotency check also gone.
+
+## Run locally
+
+Everything (Docker must be running; the first run downloads the two images):
+
+```bash
+./mvnw verify                      # unit and integration tests
+./mvnw test                        # unit tests only, no Docker
+./mvnw verify -DskipUnitTests      # integration tests only
+```
+
+The app by hand:
+
+```bash
+docker compose up -d
+./mvnw spring-boot:run
+curl -X POST localhost:8080/payments -H 'Content-Type: application/json' \
+  -d '{"accountId":"acc-1","direction":"CREDIT","amountMinor":12500,"currency":"EUR"}'
+curl localhost:8080/accounts/acc-1
+```
+
+Every dependency version comes from the pinned Spring Boot parent `3.5.16`: Spring Kafka 3.3.16, kafka-clients 3.9.2, Testcontainers 1.21.4, Awaitility 4.2.2, Flyway 11.7.2, PostgreSQL JDBC 42.7.11. Maven 3.10.3 through the wrapper.
+
+## CI
+
+`.github/workflows/ci.yml` runs on push to main, pull requests and manual dispatch, with `permissions: contents: read`, job timeouts and one run per branch at a time.
+
+- **Unit tests**: `./mvnw test`, no Docker.
+- **Integration tests**: `./mvnw verify -DskipUnitTests`; Testcontainers uses the runner's Docker.
+
+Each job writes its test counts to the job summary (also when tests fail) and fails if 0 tests ran; the JUnit reports and the full application logs are uploaded as artifacts.
+
+CI run links: TODO until push.
+
+## Test inventory
+
+36 tests: 25 unit, 11 integration.
+
+| Class | Tests | What it covers |
+|---|---:|---|
+| `EventCodecTest` | 17 | JSON round trip, unknown fields ignored, malformed JSON, missing amount, each invalid field value, CREDIT and DEBIT signs |
+| `LedgerServiceTest` | 4 | key stored before the balance moves, duplicate with and without payment-settled sent |
+| `LedgerConsumerTest` | 4 | offset committed last, duplicates acknowledged without publishing, malformed record never acknowledged, failed publish leaves the event unmarked |
+| `HappyPathIT` | 2 | `POST /payments` to one ledger row and one payment-settled, unknown account is 404 |
+| `IdempotencyIT` | 2 | same event twice; duplicates between other events |
+| `OrderingIT` | 2 | per-account order across 6 partitions and 3 threads; one partition per account |
+| `PoisonMessageIT` | 2 | malformed JSON and a negative amount: 3 deliveries, dead-letter topic, next event posted |
+| `ConsumerCrashIT` | 2 | consumer stopped mid-batch and restarted; exception after the ledger commit |
+| `BalanceInvariantIT` | 1 | 1,000 random events and 47 redeliveries over 25 accounts |
+
+## What I'd add next
+
+- A test that kills the consumer process (`kill -9` on a separate JVM) instead of stopping the listener container, so no shutdown code runs at all.
+- A unique constraint on `ledger_entries.event_id` as a second guard, and an overdraft rule (balances can go negative today).
+- Non-retryable classification for malformed and invalid events, so they go to the dead-letter topic on the first failure and only transient errors are retried.
+- A transactional outbox for `payment-settled`, to close the window where it can be sent twice.
+
+## License — MIT. See LICENSE.
