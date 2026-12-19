@@ -29,11 +29,8 @@ public class LedgerService {
      */
     @Transactional
     public Posting post(PaymentInitiated event) {
-        if (!repository.markProcessed(event)) {
-            LedgerRepository.ProcessedEvent seen = repository.findProcessed(event.eventId())
-                    .orElseThrow(() -> new IllegalStateException("processed event vanished: " + event.eventId()));
-            return new Posting(true, !seen.settledSent(), seen.balanceAfterMinor());
-        }
+        // PLANTED DEFECT: the idempotency key is still written but no longer checked
+        repository.markProcessed(event);
         long balance = repository.applyToBalance(event.accountId(), event.direction().signed(event.amountMinor()));
         repository.insertEntry(event, balance);
         repository.setBalanceAfter(event.eventId(), balance);
