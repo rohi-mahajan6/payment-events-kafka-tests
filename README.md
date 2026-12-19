@@ -1,8 +1,23 @@
 # payment-events-kafka-tests
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dark.svg">
+  <img src="docs/readme/banner-light.svg" alt="payment-events-kafka-tests. An event-driven payment pipeline and integration tests against real Kafka and Postgres in Testcontainers." width="100%">
+</picture>
+
 An event-driven payment pipeline (payment-initiated, ledger consumer on Postgres, payment-settled) and integration tests that run it against real Kafka and Postgres in Testcontainers. The tests send duplicate events, interleave accounts across partitions, feed in poison messages, stop the consumer in the middle of a batch, kill the consumer process with SIGKILL, and push 1,000 random events through to check that no money is lost or posted twice.
 
 [![CI](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456345903)
+[![Top language](https://img.shields.io/github/languages/top/rohi-mahajan6/payment-events-kafka-tests)](https://github.com/rohi-mahajan6/payment-events-kafka-tests)
+[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-231F20?logo=apachekafka&logoColor=white)](https://kafka.apache.org)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![Testcontainers](https://img.shields.io/badge/Testcontainers-291A3F?logo=testcontainers&logoColor=white)](https://testcontainers.com)
+[![License: MIT](https://img.shields.io/github/license/rohi-mahajan6/payment-events-kafka-tests)](LICENSE)
+
+![Failsafe report of the integration tests](docs/readme/report-integration.png)
+
+Failsafe report for the 12 integration tests from a local `./mvnw verify` on 2026-12-19, rendered with `./mvnw surefire-report:failsafe-report-only`. The "Last Published" date is the plugin's fixed build timestamp, not the run date.
 
 | Test | What it sends | Result in local runs |
 |---|---|---|
@@ -21,6 +36,18 @@ Run locally (Java 17 and Docker running):
 ```bash
 ./mvnw verify
 ```
+
+## Contents
+
+- [Architecture](#architecture)
+- [Design decisions](#design-decisions)
+- [Planted defects](#planted-defects)
+- [Quick start](#quick-start)
+- [Run locally](#run-locally)
+- [CI](#ci)
+- [Test inventory](#test-inventory)
+- [What I'd add next](#what-id-add-next)
+- [License](#license--mit-see-license)
 
 ## Architecture
 
@@ -65,6 +92,18 @@ Each branch is one commit off main that breaks one thing on purpose. Results are
 
 The reason is in how Kafka's auto-commit works with this consumer; see design decision 4. Auto-commit loses money when processing continues after the listener returns. To check that the kill test sees it, I ran a variant locally that is not on any branch: auto-commit plus a listener that hands each record to a worker thread. `RealProcessKillIT` failed with the process killed at 60 of 200 posted and 0 records uncommitted, and after the restart 140 events were lost. That variant also breaks retries, the dead-letter topic and ordering across threads, so 6 of the 12 integration tests fail on it.
 
+## Quick start
+
+The first command from [Run locally](#run-locally), with the output I got on a local run (Docker running, images already pulled).
+
+1. Run the unit and integration tests.
+
+   ```bash
+   ./mvnw verify
+   ```
+
+   The unit tests report 25 run and 0 failed, the integration tests end with `Tests run: 12, Failures: 0, Errors: 0, Skipped: 0`, and the build ends with `BUILD SUCCESS`. About 1 minute 40 seconds here.
+
 ## Run locally
 
 Everything (Docker must be running; the first run downloads the two images):
@@ -104,6 +143,14 @@ CI runs:
 | planted/no-idempotency-key | `4441eb6` | workflow_dispatch | Failed as intended: 2 of 25 unit, 4 of 12 integration | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456597149) |
 | planted/missing-dlq | `c929dc2` | workflow_dispatch | Failed as intended: 2 of 12 integration | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456587713) |
 | planted/auto-commit-before-db | `ff98b04` | workflow_dispatch | Passed: 25 unit, 12 integration. Expected: the defect is not caught (see Planted defects) | [CI run](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456577540) |
+
+![GitHub Actions page of the green CI run on main](docs/readme/ci-run-main.png)
+
+The public page of [run 50456935421](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456935421) on `main`, commit `0ade5e2`: both jobs green.
+
+![GitHub Actions page of the failing CI run on planted/no-idempotency-key](docs/readme/ci-run-planted.png)
+
+The public page of [run 50456597149](https://github.com/rohi-mahajan6/payment-events-kafka-tests/actions/runs/50456597149) on `planted/no-idempotency-key`, commit `4441eb6`: both jobs fail, as intended.
 
 ## Test inventory
 
